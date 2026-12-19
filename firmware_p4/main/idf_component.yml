@@ -2,3 +2,4 @@ dependencies:
   idf: ">=5.4.0"
   espressif/esp_serial_slave_link: "^1.1.0"
   espressif/esp_tinyusb: "^2.0.0"
+  espressif/esp-dsp: "^1.5.0"

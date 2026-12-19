@@ -23,4 +23,19 @@ menu "RF IDS Hardware Configuration"
     config RF_SDIO_FREQ_KHZ
         int "SDIO Bus Frequency (kHz)"
         default 40000
+    config RF_DSI_WATERFALL_ENABLE
+        bool "Enable MIPI-DSI + PPA Waterfall Renderer"
+        default y
+    config RF_DSI_H_RES
+        int "MIPI-DSI Display Width (px)"
+        default 800
+        depends on RF_DSI_WATERFALL_ENABLE
+    config RF_DSI_V_RES
+        int "MIPI-DSI Display Height (px)"
+        default 480
+        depends on RF_DSI_WATERFALL_ENABLE
+    config RF_DSI_BL_GPIO
+        int "Display Backlight GPIO (-1 to disable)"
+        default 26
+        depends on RF_DSI_WATERFALL_ENABLE
 endmenu

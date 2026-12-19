@@ -5,9 +5,8 @@
 #include <stdbool.h>
 
 #define RF_PROTO_MAGIC          0x4652U
-#define RF_PROTO_VERSION        0x01U
+#define RF_PROTO_VERSION        0x02U
 
-/* 3584 = 7 * 512 SDIO blocks = 56 * 64B cache lines <= 4092B C6 DMA descriptor limit */
 #define RF_SUPERFRAME_MAX_SIZE  3584U
 #define RF_P4_RX_SLOT_SIZE      4096U
 #define RF_POOL_SLOT_COUNT      16U
@@ -21,6 +20,7 @@
 
 typedef enum {
     RF_MSG_BATCH     = 0x01,
+    RF_MSG_IDS_ALERT = 0x03,
     RF_MSG_HEARTBEAT = 0xFF,
 } rf_msg_type_t;
 
@@ -36,6 +36,14 @@ typedef enum {
     RF_MODE_BLE_ONLY    = 2,
     RF_MODE_802154_ONLY = 3,
 } rf_hop_mode_t;
+
+typedef enum {
+    RF_ALERT_NONE          = 0,
+    RF_ALERT_DEAUTH_FLOOD  = 1,
+    RF_ALERT_BEACON_SPAM   = 2,
+    RF_ALERT_EVIL_TWIN     = 3,
+    RF_ALERT_JAMMING       = 4,
+} rf_alert_type_t;
 
 typedef struct __attribute__((packed)) {
     uint16_t magic;
@@ -57,6 +65,15 @@ typedef struct __attribute__((packed)) {
     uint16_t raw_len;
     uint16_t cap_len;
 } rf_record_hdr_t;
+
+typedef struct __attribute__((packed)) {
+    uint8_t  alert_type;
+    uint8_t  severity;
+    uint8_t  channel;
+    int8_t   rssi;
+    uint32_t metric_val;
+    uint32_t aux_hash;
+} rf_ids_alert_t;
 
 #define RF_SUPERFRAME_MAX_PAYLOAD (RF_SUPERFRAME_MAX_SIZE - sizeof(rf_superframe_hdr_t))
 
