@@ -1,0 +1,26 @@
+menu "RF IDS Hardware Configuration"
+    config RF_SDIO_CLK_GPIO
+        int "SDIO CLK GPIO"
+        default 18
+    config RF_SDIO_CMD_GPIO
+        int "SDIO CMD GPIO"
+        default 19
+    config RF_SDIO_D0_GPIO
+        int "SDIO D0 GPIO"
+        default 14
+    config RF_SDIO_D1_GPIO
+        int "SDIO D1 GPIO"
+        default 15
+    config RF_SDIO_D2_GPIO
+        int "SDIO D2 GPIO"
+        default 16
+    config RF_SDIO_D3_GPIO
+        int "SDIO D3 GPIO"
+        default 17
+    config RF_C6_EN_GPIO
+        int "ESP32-C6 CHIP_PU (Reset) GPIO"
+        default 54
+    config RF_SDIO_FREQ_KHZ
+        int "SDIO Bus Frequency (kHz)"
+        default 40000
+endmenu
