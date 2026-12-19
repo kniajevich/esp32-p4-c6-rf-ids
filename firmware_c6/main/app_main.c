@@ -171,7 +171,11 @@ static void wifi_promisc_cb(void *buf, wifi_promiscuous_pkt_type_t type) {
     uint16_t len = pkt->rx_ctrl.sig_len;
     if (len < 4 || len > 1600) return;
     uint8_t flags = (pkt->rx_ctrl.rx_state != 0) ? 0x01U : 0x00U;
+#if CONFIG_SOC_WIFI_HE_SUPPORT
+    flags |= (uint8_t)((pkt->rx_ctrl.cur_bb_format & 0x07U) << 1);
+#else
     flags |= (uint8_t)((pkt->rx_ctrl.sig_mode & 0x07U) << 1);
+#endif
     rf_pack_record(RF_RADIO_WIFI, (uint8_t)pkt->rx_ctrl.channel, (int8_t)pkt->rx_ctrl.rssi,
                    flags, (uint32_t)esp_timer_get_time(), pkt->payload, len);
 }
