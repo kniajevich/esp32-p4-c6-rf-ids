@@ -14,6 +14,8 @@
 #include "tinyusb_cdc_acm.h"
 #include "rf_proto.h"
 #include "mem_map.h"
+#include "ids_dsp.h"
+#include "ui_waterfall.h"
 
 static const char *TAG = "p4_rf_host";
 #define RF_SLAVE_NEW_PKT_INT_BIT  BIT(23)
@@ -24,8 +26,11 @@ typedef struct {
 } usb_tx_item_t;
 
 static rf_p4_mem_t s_mem;
+static rf_ids_ctx_t s_ids;
+static rf_waterfall_t s_wf;
 static QueueHandle_t s_l2_free_q;
 static QueueHandle_t s_usb_tx_q;
+static QueueHandle_t s_alert_q;
 static atomic_uint_fast8_t s_cmd_hop_mode = RF_MODE_TRI_AUTO;
 static atomic_uint_fast8_t s_cmd_lock_ch = 1;
 static atomic_bool s_cmd_dirty = false;
@@ -91,9 +96,41 @@ static void usb_write_all(const uint8_t *buf, size_t len) {
     }
 }
 
+static void dsp_ui_task(void *arg) {
+    rf_waterfall_init(&s_wf);
+    rf_ids_alert_t alert;
+    while (1) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+        if (rf_ids_tick_100ms(&s_ids, &alert)) {
+            xQueueSend(s_alert_q, &alert, 0);
+        }
+        rf_waterfall_push_row(&s_wf, &s_ids.view);
+    }
+}
+
 static void usb_tx_task(void *arg) {
     usb_tx_item_t item;
+    rf_ids_alert_t alert;
+    uint16_t alert_seq = 0;
+    uint8_t alert_frame[sizeof(rf_superframe_hdr_t) + sizeof(rf_ids_alert_t)];
+
     while (1) {
+        while (xQueueReceive(s_alert_q, &alert, 0) == pdTRUE) {
+            if (tud_cdc_n_connected(TINYUSB_CDC_ACM_0)) {
+                rf_superframe_hdr_t *ah = (rf_superframe_hdr_t *)alert_frame;
+                ah->magic = RF_PROTO_MAGIC;
+                ah->ver_flags = (uint8_t)(RF_PROTO_VERSION << 4);
+                ah->msg_type = RF_MSG_IDS_ALERT;
+                ah->seq = alert_seq++;
+                ah->payload_len = sizeof(rf_ids_alert_t);
+                ah->rx_drops_c6 = (uint16_t)atomic_load(&s_mem.tcm_stats->c6_drops);
+                ah->ts_base_low = (uint16_t)(esp_timer_get_time() & 0xFFFFU);
+                memcpy(alert_frame + sizeof(*ah), &alert, sizeof(alert));
+                ah->crc32c = rf_superframe_calc_crc(s_mem.tcm_crc_lut, ah, alert_frame + sizeof(*ah));
+                usb_write_all(alert_frame, sizeof(alert_frame));
+            }
+        }
+
         if (atomic_exchange(&s_dump_blackbox, false) && tud_cdc_n_connected(TINYUSB_CDC_ACM_0)) {
             while (tud_cdc_n_connected(TINYUSB_CDC_ACM_0)) {
                 uint32_t tail = atomic_load_explicit(&s_mem.bb_tail, memory_order_relaxed);
@@ -213,6 +250,7 @@ static void sdio_rx_task(void *arg) {
                                         atomic_fetch_add(&s_mem.tcm_stats->rx_bytes, rx_len);
 
                                         if (hdr->msg_type == RF_MSG_BATCH && hdr->payload_len > 0) {
+                                            rf_ids_ingest_batch(&s_ids, rx_buf + sizeof(rf_superframe_hdr_t), hdr->payload_len, hdr->rx_drops_c6);
                                             usb_tx_item_t tx_it = { .slot_idx = slot_idx, .len = (uint16_t)(sizeof(rf_superframe_hdr_t) + hdr->payload_len) };
                                             if (xQueueSend(s_usb_tx_q, &tx_it, 0) != pdTRUE) {
                                                 psram_blackbox_push(rx_buf, tx_it.len);
@@ -254,8 +292,10 @@ static void sdio_rx_task(void *arg) {
 
 void app_main(void) {
     rf_p4_mem_init(&s_mem);
+    rf_ids_init(&s_ids);
     s_l2_free_q = xQueueCreate(RF_POOL_SLOT_COUNT, sizeof(int));
     s_usb_tx_q = xQueueCreate(RF_POOL_SLOT_COUNT, sizeof(usb_tx_item_t));
+    s_alert_q = xQueueCreate(16, sizeof(rf_ids_alert_t));
     for (int i = 0; i < (int)RF_POOL_SLOT_COUNT; i++) xQueueSend(s_l2_free_q, &i, 0);
 
     tinyusb_config_t tusb_cfg = TINYUSB_DEFAULT_CONFIG();
@@ -268,5 +308,6 @@ void app_main(void) {
 
     xTaskCreatePinnedToCore(sdio_rx_task, "sdio_rx", 6144, NULL, 10, NULL, 0);
     xTaskCreatePinnedToCore(usb_tx_task, "usb_tx", 6144, NULL, 9, NULL, 1);
-    ESP_LOGI(TAG, "P4 RF IDS Host online (PSRAM slots: %lu)", (unsigned long)s_mem.psram_bb_slots);
+    xTaskCreatePinnedToCore(dsp_ui_task, "dsp_ui", 6144, NULL, 4, NULL, 1);
+    ESP_LOGI(TAG, "P4 RF IDS Phase 2 online (PSRAM slots: %lu)", (unsigned long)s_mem.psram_bb_slots);
 }

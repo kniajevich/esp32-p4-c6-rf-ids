@@ -10,6 +10,8 @@ HDR_FMT = "<HBBHHHHI"
 HDR_SIZE = struct.calcsize(HDR_FMT)
 REC_FMT = "<BBbBIHH"
 REC_SIZE = struct.calcsize(REC_FMT)
+ALERT_FMT = "<BBbBII"
+ALERT_NAMES = {1: "DEAUTH_FLOOD", 2: "BEACON_SPAM", 3: "EVIL_TWIN_RSSI", 4: "RF_JAMMING"}
 
 def build_crc32c_lut():
     lut = []
@@ -35,7 +37,6 @@ def pcapng_block(block_type: int, body: bytes) -> bytes:
 
 def pcapng_header() -> bytes:
     shb = pcapng_block(0x0A0D0D0A, struct.pack("<IHHq", 0x1A2B3C4D, 1, 0, -1))
-    # ID 0: Wi-Fi Radiotap (127), ID 1: BLE LL PHDR (256), ID 2: 802.15.4 WITHFCS (195)
     idb0 = pcapng_block(0x00000001, struct.pack("<HHI", 127, 0, 65535))
     idb1 = pcapng_block(0x00000001, struct.pack("<HHI", 256, 0, 65535))
     idb2 = pcapng_block(0x00000001, struct.pack("<HHI", 195, 0, 65535))
@@ -49,7 +50,7 @@ def wrap_radiotap(ch: int, rssi: int, frame: bytes) -> bytes:
 def wrap_ble_phdr(ch: int, rssi: int, ll_pdu: bytes) -> bytes:
     rf_ch = 0 if ch == 37 else (12 if ch == 38 else 39)
     aa = 0x8E89BED6
-    flags = 0x0403  # dewhitened + signal power valid + ref AA valid
+    flags = 0x0403
     return struct.pack("<BbbHIH", rf_ch, rssi, -95, 0, aa, flags) + struct.pack("<I", aa) + ll_pdu
 
 def emit_epb(out, iface_id: int, ts_us: int, pkt_bytes: bytes):
@@ -60,7 +61,7 @@ def emit_epb(out, iface_id: int, ts_us: int, pkt_bytes: bytes):
 
 def main():
     ap = argparse.ArgumentParser(description="ESP32-P4 RF IDS -> Wireshark PCAPng Bridge")
-    ap.add_argument("--port", required=True, help="P4 USB-HS CDC port (e.g. /dev/ttyACM0 or COM5)")
+    ap.add_argument("--port", required=True, help="P4 USB-HS CDC port")
     ap.add_argument("--cmd", default="", help="Optional startup command (e.g. C6 or B)")
     args = ap.parse_args()
 
@@ -104,6 +105,13 @@ def main():
 
             payload = bytes(buf[HDR_SIZE:total])
             del buf[:total]
+
+            if msg_type == 0x03 and len(payload) >= struct.calcsize(ALERT_FMT):
+                atype, sev, ch, rssi, metric, aux = struct.unpack_from(ALERT_FMT, payload, 0)
+                name = ALERT_NAMES.get(atype, f"UNKNOWN_{atype}")
+                sys.stderr.write(f"\033[91m[IDS ALERT]\033[0m {name} sev={sev} ch={ch} rssi={rssi}dBm metric={metric} hash=0x{aux:08X}\n")
+                sys.stderr.flush()
+                continue
             if msg_type != 0x01:
                 continue
 
